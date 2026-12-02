@@ -1,6 +1,6 @@
 # Ilfa Аналитика
 
-[Скачать для Mac](IlfaAnalitics-mac.dmg) | [Скачать для Windows]()
+[Скачать для Mac](https://drive.google.com/file/d/1v8xDqx51DiJCS1qKeJGbuFN2ZxHDPrqD/view?usp=share_link) | Скачать для Windows
 
 ## Если кратко
 
