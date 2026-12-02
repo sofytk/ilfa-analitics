@@ -1,0 +1,83 @@
+CREATE TABLE IF NOT EXISTS patient (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    surname TEXT NOT NULL,
+    name TEXT NOT NULL,
+    patronymic TEXT,
+    date_of_birth TEXT,
+    gender TEXT,
+    phone TEXT,
+    phone_visible INTEGER NOT NULL DEFAULT 1,
+    segment TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_patient_surname ON patient(surname COLLATE NOCASE, name COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS visit (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    patient_id INTEGER NOT NULL,
+    visit_date TEXT NOT NULL,      -- ISO 'yyyy-MM-dd'
+    visit_time TEXT NOT NULL,      -- 'HH:mm'
+    doctor TEXT,
+    amount REAL,
+    FOREIGN KEY (patient_id) REFERENCES patient(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_visit_patient ON visit(patient_id);
+
+CREATE TABLE IF NOT EXISTS visit_service (
+    visit_id INTEGER NOT NULL,
+    service_id INTEGER NOT NULL,
+    amount REAL,
+    segment TEXT,
+    PRIMARY KEY (visit_id, service_id),
+    FOREIGN KEY (visit_id) REFERENCES visit(id) ON DELETE CASCADE,
+    FOREIGN KEY (service_id) REFERENCES service(id)
+);
+
+selectAllPatients:
+SELECT id, surname, name, patronymic, segment FROM patient
+ORDER BY surname COLLATE NOCASE, name COLLATE NOCASE;
+
+countPatients:
+SELECT COUNT(*) FROM patient;
+
+searchPatients:
+SELECT id, surname, name, patronymic FROM patient
+WHERE surname LIKE '%' || :query || '%' COLLATE NOCASE
+   OR name LIKE '%' || :query || '%' COLLATE NOCASE
+ORDER BY surname COLLATE NOCASE, name COLLATE NOCASE;
+
+selectPatientById:
+SELECT * FROM patient WHERE id = :id;
+
+historicalRevenue:
+SELECT SUM(amount) FROM visit WHERE patient_id = :patientId;
+
+visitCount:
+SELECT COUNT(*) FROM visit WHERE patient_id = :patientId;
+
+lastVisit:
+SELECT MAX(visit_date) FROM visit WHERE patient_id = :patientId;
+
+frequentService:
+SELECT s.name
+FROM visit_service vs
+JOIN visit v ON v.id = vs.visit_id
+JOIN service s ON s.id = vs.service_id
+WHERE v.patient_id = :patientId
+GROUP BY vs.service_id
+ORDER BY COUNT(*) DESC, SUM(vs.amount) DESC
+LIMIT 1;
+
+visitsForPatient:
+SELECT id, visit_date, visit_time, doctor, amount
+FROM visit
+WHERE patient_id = :patientId
+ORDER BY visit_date DESC, visit_time DESC;
+
+servicesForVisit:
+SELECT s.name
+FROM visit_service vs
+JOIN service s ON s.id = vs.service_id
+WHERE vs.visit_id = :visitId
+ORDER BY s.name COLLATE NOCASE;

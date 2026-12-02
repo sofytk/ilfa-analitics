@@ -1,0 +1,76 @@
+CREATE TABLE IF NOT EXISTS strategy (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    strategy_key TEXT,
+    title TEXT NOT NULL,
+    subtitle TEXT NOT NULL DEFAULT '',
+    rationale TEXT NOT NULL,
+    eligibility_rule TEXT NOT NULL,
+    audience_size INTEGER NOT NULL DEFAULT 0,
+    evidence_conversion REAL,
+    baseline_rate REAL,
+    scenario_rate REAL,
+    scenario_assumptions TEXT NOT NULL DEFAULT '',
+    channel_guidance TEXT,
+    recommended_message TEXT NOT NULL DEFAULT '',
+    exclusions TEXT NOT NULL DEFAULT '',
+    requires_approval INTEGER NOT NULL DEFAULT 1,
+    is_custom INTEGER NOT NULL DEFAULT 0,
+    service_keyword TEXT,
+    min_visits INTEGER NOT NULL DEFAULT 1,
+    min_recency_days INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS strategy_approval (
+    strategy_id INTEGER NOT NULL,
+    approved_at_epoch_ms INTEGER NOT NULL,
+    PRIMARY KEY (strategy_id),
+    FOREIGN KEY (strategy_id) REFERENCES strategy(id) ON DELETE CASCADE
+);
+
+selectAllStrategies:
+SELECT id, strategy_key, title, subtitle, is_custom, service_keyword, min_visits, min_recency_days
+FROM strategy
+ORDER BY is_custom ASC, id ASC;
+
+countStrategies:
+SELECT COUNT(*) FROM strategy;
+
+selectStrategyById:
+SELECT *
+FROM strategy
+WHERE id = :id;
+
+selectStrategyByKey:
+SELECT *
+FROM strategy
+WHERE strategy_key = :strategy_key
+LIMIT 1;
+
+isApproved:
+SELECT COUNT(*) FROM strategy_approval WHERE strategy_id = :id;
+
+insertStrategy:
+INSERT INTO strategy (
+    strategy_key, title, subtitle, rationale, eligibility_rule, audience_size,
+    evidence_conversion, baseline_rate, scenario_rate,
+    scenario_assumptions, channel_guidance, recommended_message,
+    exclusions, requires_approval, is_custom, service_keyword, min_visits, min_recency_days
+) VALUES (
+    :strategy_key, :title, :subtitle, :rationale, :eligibility_rule, :audience_size,
+    :evidence_conversion, :baseline_rate, :scenario_rate,
+    :scenario_assumptions, :channel_guidance, :recommended_message,
+    :exclusions, :requires_approval, :is_custom, :service_keyword, :min_visits, :min_recency_days
+);
+
+updateStrategyDraftMessage:
+UPDATE strategy
+SET recommended_message = :recommended_message
+WHERE id = :id;
+
+insertApproval:
+INSERT OR REPLACE INTO strategy_approval (strategy_id, approved_at_epoch_ms)
+VALUES (:strategy_id, :approved_at_epoch_ms);
+
+deleteApproval:
+DELETE FROM strategy_approval
+WHERE strategy_id = :strategy_id;

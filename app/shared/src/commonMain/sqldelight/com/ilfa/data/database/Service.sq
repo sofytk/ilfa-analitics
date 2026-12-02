@@ -1,0 +1,187 @@
+CREATE TABLE IF NOT EXISTS service (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    category TEXT,
+    price REAL,
+    cost REAL
+);
+
+CREATE INDEX IF NOT EXISTS idx_service_name ON service(name);
+
+selectAllServices:
+SELECT id, name, category, price, cost
+FROM service
+ORDER BY name COLLATE NOCASE;
+
+selectById:
+SELECT id, name, category, price, cost
+FROM service
+WHERE id = :id;
+
+countServices:
+SELECT COUNT(*) FROM service;
+
+searchServices:
+SELECT id, name, category, price, cost
+FROM service
+WHERE name LIKE '%' || :query || '%' COLLATE NOCASE
+ORDER BY name COLLATE NOCASE;
+
+insertService:
+INSERT INTO service (name, category, price, cost)
+VALUES (:name, :category, :price, :cost);
+
+updateService:
+UPDATE service
+SET name = :name, category = :category, price = :price, cost = :cost
+WHERE id = :id;
+
+deleteService:
+DELETE FROM service WHERE id = :id;
+
+-- Optional: aggregate queries used by AnalyticsRepository.snapshot().
+-- Assumes tables `service`, `visit`, `visit_service` exist.
+
+repeatRate:
+SELECT
+    CAST(SUM(CASE WHEN cnt > 1 THEN 1 ELSE 0 END) AS REAL) / COUNT(*)
+FROM (
+    SELECT patient_id, COUNT(*) AS cnt
+    FROM visit_service vs
+    JOIN visit v ON v.id = vs.visit_id
+    WHERE vs.service_id = :serviceId
+    GROUP BY patient_id
+);
+
+averageCheck:
+SELECT AVG(amount)
+FROM visit_service
+WHERE service_id = :serviceId;
+
+revenue:
+SELECT SUM(amount)
+FROM visit_service
+WHERE service_id = :serviceId;
+
+cost:
+SELECT SUM(s.cost)
+FROM visit_service vs
+JOIN service s ON s.id = vs.service_id
+WHERE vs.service_id = :serviceId;
+
+monthlyRevenue:
+SELECT
+    strftime('%Y-%m', v.visit_date) AS month,
+    SUM(vs.amount) AS value
+FROM visit_service vs
+JOIN visit v ON v.id = vs.visit_id
+WHERE vs.service_id = :serviceId
+GROUP BY month
+ORDER BY month;
+
+monthlyVolume:
+SELECT
+    strftime('%Y-%m', v.visit_date) AS month,
+    COUNT(*) AS value
+FROM visit_service vs
+JOIN visit v ON v.id = vs.visit_id
+WHERE vs.service_id = :serviceId
+GROUP BY month
+ORDER BY month;
+
+segmentDistribution:
+SELECT
+    CASE
+        WHEN pv.visit_cnt > 1 THEN 'Повторные'
+        ELSE 'Первичные'
+    END AS label,
+    SUM(vs.amount) AS value
+FROM visit_service vs
+JOIN visit v ON v.id = vs.visit_id
+JOIN (
+    SELECT patient_id, COUNT(*) AS visit_cnt
+    FROM visit
+    GROUP BY patient_id
+) pv ON pv.patient_id = v.patient_id
+WHERE vs.service_id = :serviceId
+  AND vs.amount IS NOT NULL
+GROUP BY label
+ORDER BY value DESC;
+
+totalQuantityForService:
+SELECT COALESCE(SUM(quantity), 0)
+FROM service_line
+WHERE service_id = :serviceId;
+
+monthlyRevenueInRange:
+SELECT
+    strftime('%Y-%m', v.visit_date) AS month,
+    SUM(vs.amount) AS value
+FROM visit_service vs
+JOIN visit v ON v.id = vs.visit_id
+WHERE vs.service_id = :serviceId
+  AND v.visit_date >= :startDate
+  AND v.visit_date <= :endDate
+GROUP BY month
+ORDER BY month;
+
+monthlyVolumeInRange:
+SELECT
+    strftime('%Y-%m', v.visit_date) AS month,
+    COALESCE(SUM(sl.quantity), COUNT(*)) AS value
+FROM visit v
+LEFT JOIN service_line sl ON sl.visit_id = v.id AND sl.service_id = :serviceId
+WHERE v.visit_date >= :startDate
+  AND v.visit_date <= :endDate
+  AND EXISTS (
+      SELECT 1 FROM visit_service vs WHERE vs.visit_id = v.id AND vs.service_id = :serviceId
+  )
+GROUP BY month
+ORDER BY month;
+
+serviceSummaryInRange:
+SELECT
+    COALESCE(SUM(sl.line_amount_minor), 0) / 100.0 AS revenue,
+    COALESCE(SUM(sl.quantity), 0) AS quantity,
+    COUNT(DISTINCT sl.visit_id) AS visit_count,
+    1.0 * SUM(sl.line_amount_minor) / NULLIF(SUM(CASE WHEN sl.line_amount_minor IS NOT NULL THEN sl.quantity END), 0) / 100.0 AS average_unit_price,
+    1.0 * SUM(sl.line_amount_minor) / NULLIF(COUNT(DISTINCT CASE WHEN sl.line_amount_minor IS NOT NULL THEN sl.visit_id END), 0) / 100.0 AS average_check
+FROM service_line sl
+JOIN visit v ON v.id = sl.visit_id
+WHERE sl.service_id = :serviceId
+  AND v.visit_date >= :startDate
+  AND v.visit_date <= :endDate;
+
+repeatRateForServiceInRange:
+SELECT
+    CAST(SUM(CASE WHEN cnt > 1 THEN 1 ELSE 0 END) AS REAL) / NULLIF(COUNT(*), 0)
+FROM (
+    SELECT v.patient_id, COUNT(DISTINCT v.id) AS cnt
+    FROM service_line sl
+    JOIN visit v ON v.id = sl.visit_id
+    WHERE sl.service_id = :serviceId
+      AND v.visit_date >= :startDate
+      AND v.visit_date <= :endDate
+    GROUP BY v.patient_id
+);
+
+segmentDistributionInRange:
+SELECT
+    CASE
+        WHEN pv.visit_cnt > 1 THEN 'Повторные'
+        ELSE 'Первичные'
+    END AS label,
+    SUM(sl.line_amount_minor) / 100.0 AS value
+FROM service_line sl
+JOIN visit v ON v.id = sl.visit_id
+JOIN (
+    SELECT patient_id, COUNT(*) AS visit_cnt
+    FROM visit
+    GROUP BY patient_id
+) pv ON pv.patient_id = v.patient_id
+WHERE sl.service_id = :serviceId
+  AND sl.line_amount_minor IS NOT NULL
+  AND v.visit_date >= :startDate
+  AND v.visit_date <= :endDate
+GROUP BY label
+ORDER BY value DESC;

@@ -1,0 +1,55 @@
+repeatRate:
+SELECT
+    CAST(SUM(CASE WHEN cnt > 1 THEN 1 ELSE 0 END) AS REAL) / COUNT(*)
+FROM (
+    SELECT patient_id, COUNT(*) AS cnt
+    FROM visit_service vs
+    JOIN visit v ON v.id = vs.visit_id
+    WHERE vs.service_id = :serviceId
+    GROUP BY patient_id
+);
+
+averageCheck:
+SELECT AVG(amount) FROM visit_service WHERE service_id = :serviceId;
+
+revenue:
+SELECT SUM(amount) FROM visit_service WHERE service_id = :serviceId;
+
+cost:
+SELECT SUM(s.cost)
+FROM visit_service vs
+JOIN service s ON s.id = vs.service_id
+WHERE vs.service_id = :serviceId;
+
+monthlyRevenue:
+SELECT strftime('%Y-%m', v.visit_date) AS month, SUM(vs.amount) AS value
+FROM visit_service vs
+JOIN visit v ON v.id = vs.visit_id
+WHERE vs.service_id = :serviceId
+GROUP BY month ORDER BY month;
+
+monthlyVolume:
+SELECT strftime('%Y-%m', v.visit_date) AS month, COUNT(*) AS value
+FROM visit_service vs
+JOIN visit v ON v.id = vs.visit_id
+WHERE vs.service_id = :serviceId
+GROUP BY month ORDER BY month;
+
+segmentDistribution:
+SELECT
+    CASE
+        WHEN pv.visit_cnt > 1 THEN 'Повторные'
+        ELSE 'Первичные'
+    END AS label,
+    SUM(vs.amount) AS value
+FROM visit_service vs
+JOIN visit v ON v.id = vs.visit_id
+JOIN (
+    SELECT patient_id, COUNT(*) AS visit_cnt
+    FROM visit
+    GROUP BY patient_id
+) pv ON pv.patient_id = v.patient_id
+WHERE vs.service_id = :serviceId
+  AND vs.amount IS NOT NULL
+GROUP BY label
+ORDER BY value DESC;

@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+                  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+                  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+                  id="Definitions_Ilfa"
+                  targetNamespace="https://ilfa.example/bpmn">
+  <bpmn:process id="Process_ImportAnalyticsMarketing" name="Local import, analytics, and staff-reviewed marketing" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_1">
+      <bpmn:lane id="Lane_Staff" name="Clinic staff">
+        <bpmn:flowNodeRef>StartEvent_Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_SelectFiles</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_ReviewPreview</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_Commit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_ReviewDraft</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_Approve</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Approve</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Export</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EndEvent_Exported</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EndEvent_Cancelled</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_DesktopApp" name="Ilfa desktop application (local)">
+        <bpmn:flowNodeRef>Task_DiscoverHash</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_Duplicate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_SkipDuplicate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_ParseValidate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_Valid</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_RecordIssue</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_CommitFile</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Calculate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_MatchAudience</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_ModelInstalled</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_BuildPrompt</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_GenerateLocal</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_UsePreset</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_Continue</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+
+    <bpmn:startEvent id="StartEvent_Start" name="Открыть приложение">
+      <bpmn:outgoing>Flow_01</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="Task_SelectFiles" name="Выбрать файлы/папку .xls">
+      <bpmn:incoming>Flow_01</bpmn:incoming>
+      <bpmn:outgoing>Flow_02</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="Task_DiscoverHash" name="Найти .xls, отсортировать и вычислить SHA-256">
+      <bpmn:incoming>Flow_02</bpmn:incoming>
+      <bpmn:outgoing>Flow_03</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Gateway_Duplicate" name="Успешно импортирован тот же hash и версии?">
+      <bpmn:incoming>Flow_03</bpmn:incoming>
+      <bpmn:outgoing>Flow_04_Skip</bpmn:outgoing>
+      <bpmn:outgoing>Flow_05_Parse</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Task_SkipDuplicate" name="Пометить файл как пропущенный в preview">
+      <bpmn:incoming>Flow_04_Skip</bpmn:incoming>
+      <bpmn:outgoing>Flow_06_Preview</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_ParseValidate" name="Распарсить HSSF, сопоставить поля, нормализовать и проверить">
+      <bpmn:incoming>Flow_05_Parse</bpmn:incoming>
+      <bpmn:outgoing>Flow_07_Valid</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Gateway_Valid" name="Есть фатальные ошибки?">
+      <bpmn:incoming>Flow_07_Valid</bpmn:incoming>
+      <bpmn:outgoing>Flow_08_Invalid</bpmn:outgoing>
+      <bpmn:outgoing>Flow_09_Valid</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Task_RecordIssue" name="Добавить редактированные issues в preview; до подтверждения они не записываются">
+      <bpmn:incoming>Flow_08_Invalid</bpmn:incoming>
+      <bpmn:outgoing>Flow_10_Preview</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="Task_ReviewPreview" name="Просмотреть счетчики, совпадения и ошибки">
+      <bpmn:incoming>Flow_06_Preview</bpmn:incoming>
+      <bpmn:incoming>Flow_10_Preview</bpmn:incoming>
+      <bpmn:incoming>Flow_09_Valid</bpmn:incoming>
+      <bpmn:outgoing>Flow_12_CommitDecision</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gateway_Commit" name="Подтвердить импорт?">
+      <bpmn:incoming>Flow_12_CommitDecision</bpmn:incoming>
+      <bpmn:outgoing>Flow_13_Cancel</bpmn:outgoing>
+      <bpmn:outgoing>Flow_14_Commit</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="EndEvent_Cancelled" name="Отменено без записи данных">
+      <bpmn:incoming>Flow_13_Cancel</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="Task_CommitFile" name="Для каждого файла: одна SQLite transaction; валидные данные импортировать, ошибки и ledger сохранить">
+      <bpmn:incoming>Flow_14_Commit</bpmn:incoming>
+      <bpmn:outgoing>Flow_15_Calculate</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_Calculate" name="Вычислить метрики и сегменты детерминированными правилами">
+      <bpmn:incoming>Flow_15_Calculate</bpmn:incoming>
+      <bpmn:outgoing>Flow_16_Audience</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_MatchAudience" name="Показать аудиторию выбранной стратегии; проверить ограничения клиникой">
+      <bpmn:incoming>Flow_16_Audience</bpmn:incoming>
+      <bpmn:outgoing>Flow_17_ModelCheck</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Gateway_ModelInstalled" name="Локальная модель доступна и выбрана?">
+      <bpmn:incoming>Flow_17_ModelCheck</bpmn:incoming>
+      <bpmn:outgoing>Flow_18_Model</bpmn:outgoing>
+      <bpmn:outgoing>Flow_19_Preset</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Task_BuildPrompt" name="Собрать стратегию, повод, правило, размер аудитории; применить PII-redaction">
+      <bpmn:incoming>Flow_18_Model</bpmn:incoming>
+      <bpmn:outgoing>Flow_20_Infer</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_GenerateLocal" name="Сгенерировать черновик локально (llama.cpp) либо показать fallback">
+      <bpmn:incoming>Flow_20_Infer</bpmn:incoming>
+      <bpmn:outgoing>Flow_21_Review</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Task_UsePreset" name="Использовать сохраненный текст стратегии без модели">
+      <bpmn:incoming>Flow_19_Preset</bpmn:incoming>
+      <bpmn:outgoing>Flow_22_Review</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="Task_ReviewDraft" name="Сотрудник проверяет факты, аудиторию, текст и согласие">
+      <bpmn:incoming>Flow_21_Review</bpmn:incoming>
+      <bpmn:incoming>Flow_22_Review</bpmn:incoming>
+      <bpmn:outgoing>Flow_23_ApprovalDecision</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gateway_Approve" name="Сотрудник утвердил стратегию/текст?">
+      <bpmn:incoming>Flow_23_ApprovalDecision</bpmn:incoming>
+      <bpmn:outgoing>Flow_24_Revise</bpmn:outgoing>
+      <bpmn:outgoing>Flow_25_Approve</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Gateway_Continue" name="Вернуться к редактированию">
+      <bpmn:incoming>Flow_24_Revise</bpmn:incoming>
+      <bpmn:outgoing>Flow_26_BackToReview</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="Task_Approve" name="Записать локальное подтверждение сотрудника">
+      <bpmn:incoming>Flow_25_Approve</bpmn:incoming>
+      <bpmn:outgoing>Flow_27_Export</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="Task_Export" name="Экспортировать утвержденную аудиторию в CSV">
+      <bpmn:incoming>Flow_27_Export</bpmn:incoming>
+      <bpmn:outgoing>Flow_28_End</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="EndEvent_Exported" name="CSV передан в ручной процесс клиники; отправка приложением не выполняется">
+      <bpmn:incoming>Flow_28_End</bpmn:incoming>
+    </bpmn:endEvent>
+
+    <bpmn:sequenceFlow id="Flow_01" sourceRef="StartEvent_Start" targetRef="Task_SelectFiles"/>
+    <bpmn:sequenceFlow id="Flow_02" sourceRef="Task_SelectFiles" targetRef="Task_DiscoverHash"/>
+    <bpmn:sequenceFlow id="Flow_03" sourceRef="Task_DiscoverHash" targetRef="Gateway_Duplicate"/>
+    <bpmn:sequenceFlow id="Flow_04_Skip" name="Да" sourceRef="Gateway_Duplicate" targetRef="Task_SkipDuplicate"/>
+    <bpmn:sequenceFlow id="Flow_05_Parse" name="Нет" sourceRef="Gateway_Duplicate" targetRef="Task_ParseValidate"/>
+    <bpmn:sequenceFlow id="Flow_06_Preview" sourceRef="Task_SkipDuplicate" targetRef="Task_ReviewPreview"/>
+    <bpmn:sequenceFlow id="Flow_07_Valid" sourceRef="Task_ParseValidate" targetRef="Gateway_Valid"/>
+    <bpmn:sequenceFlow id="Flow_08_Invalid" name="Да" sourceRef="Gateway_Valid" targetRef="Task_RecordIssue"/>
+    <bpmn:sequenceFlow id="Flow_09_Valid" name="Нет" sourceRef="Gateway_Valid" targetRef="Task_ReviewPreview"/>
+    <bpmn:sequenceFlow id="Flow_10_Preview" sourceRef="Task_RecordIssue" targetRef="Task_ReviewPreview"/>
+    <bpmn:sequenceFlow id="Flow_12_CommitDecision" sourceRef="Task_ReviewPreview" targetRef="Gateway_Commit"/>
+    <bpmn:sequenceFlow id="Flow_13_Cancel" name="Нет" sourceRef="Gateway_Commit" targetRef="EndEvent_Cancelled"/>
+    <bpmn:sequenceFlow id="Flow_14_Commit" name="Да" sourceRef="Gateway_Commit" targetRef="Task_CommitFile"/>
+    <bpmn:sequenceFlow id="Flow_15_Calculate" sourceRef="Task_CommitFile" targetRef="Task_Calculate"/>
+    <bpmn:sequenceFlow id="Flow_16_Audience" sourceRef="Task_Calculate" targetRef="Task_MatchAudience"/>
+    <bpmn:sequenceFlow id="Flow_17_ModelCheck" sourceRef="Task_MatchAudience" targetRef="Gateway_ModelInstalled"/>
+    <bpmn:sequenceFlow id="Flow_18_Model" name="Да" sourceRef="Gateway_ModelInstalled" targetRef="Task_BuildPrompt"/>
+    <bpmn:sequenceFlow id="Flow_19_Preset" name="Нет" sourceRef="Gateway_ModelInstalled" targetRef="Task_UsePreset"/>
+    <bpmn:sequenceFlow id="Flow_20_Infer" sourceRef="Task_BuildPrompt" targetRef="Task_GenerateLocal"/>
+    <bpmn:sequenceFlow id="Flow_21_Review" sourceRef="Task_GenerateLocal" targetRef="Task_ReviewDraft"/>
+    <bpmn:sequenceFlow id="Flow_22_Review" sourceRef="Task_UsePreset" targetRef="Task_ReviewDraft"/>
+    <bpmn:sequenceFlow id="Flow_23_ApprovalDecision" sourceRef="Task_ReviewDraft" targetRef="Gateway_Approve"/>
+    <bpmn:sequenceFlow id="Flow_24_Revise" name="Нет" sourceRef="Gateway_Approve" targetRef="Gateway_Continue"/>
+    <bpmn:sequenceFlow id="Flow_25_Approve" name="Да" sourceRef="Gateway_Approve" targetRef="Task_Approve"/>
+    <bpmn:sequenceFlow id="Flow_26_BackToReview" sourceRef="Gateway_Continue" targetRef="Task_ReviewDraft"/>
+    <bpmn:sequenceFlow id="Flow_27_Export" sourceRef="Task_Approve" targetRef="Task_Export"/>
+    <bpmn:sequenceFlow id="Flow_28_End" sourceRef="Task_Export" targetRef="EndEvent_Exported"/>
+  </bpmn:process>
+</bpmn:definitions>

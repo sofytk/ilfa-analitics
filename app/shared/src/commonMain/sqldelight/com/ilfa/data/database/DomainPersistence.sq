@@ -1,0 +1,377 @@
+CREATE TABLE IF NOT EXISTS import_file (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    filename TEXT NOT NULL,
+    path_at_import TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    parser_version TEXT NOT NULL,
+    mapping_version TEXT NOT NULL,
+    status TEXT NOT NULL,
+    discovered_at_epoch_ms INTEGER NOT NULL,
+    completed_at_epoch_ms INTEGER,
+    discovered_count INTEGER NOT NULL DEFAULT 0,
+    imported_count INTEGER NOT NULL DEFAULT 0,
+    rejected_count INTEGER NOT NULL DEFAULT 0,
+    warning_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_import_file_hash_version
+ON import_file(sha256, parser_version, mapping_version);
+CREATE INDEX IF NOT EXISTS idx_import_file_status ON import_file(status);
+
+CREATE TABLE IF NOT EXISTS import_issue (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    import_file_id INTEGER NOT NULL,
+    severity TEXT NOT NULL,
+    sheet_row TEXT,
+    field_name TEXT,
+    reason_code TEXT NOT NULL,
+    redacted_value TEXT NOT NULL,
+    message TEXT NOT NULL,
+    FOREIGN KEY (import_file_id) REFERENCES import_file(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_import_issue_file ON import_issue(import_file_id);
+CREATE INDEX IF NOT EXISTS idx_import_issue_severity ON import_issue(severity);
+
+CREATE TABLE IF NOT EXISTS patient_identity (
+    patient_id INTEGER NOT NULL PRIMARY KEY,
+    normalized_full_name_key TEXT NOT NULL UNIQUE,
+    original_full_name TEXT NOT NULL,
+    FOREIGN KEY (patient_id) REFERENCES patient(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS visit_provenance (
+    visit_id INTEGER NOT NULL PRIMARY KEY,
+    import_file_id INTEGER NOT NULL,
+    visit_reference TEXT NOT NULL,
+    sheet_name TEXT NOT NULL,
+    sheet_row_reference TEXT NOT NULL,
+    parser_version TEXT NOT NULL,
+    mapping_version TEXT NOT NULL,
+    FOREIGN KEY (visit_id) REFERENCES visit(id) ON DELETE CASCADE,
+    FOREIGN KEY (import_file_id) REFERENCES import_file(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_visit_provenance_file ON visit_provenance(import_file_id);
+CREATE INDEX IF NOT EXISTS idx_visit_provenance_reference ON visit_provenance(visit_reference);
+
+CREATE TABLE IF NOT EXISTS service_line (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    visit_id INTEGER NOT NULL,
+    service_id INTEGER NOT NULL,
+    source_row INTEGER NOT NULL,
+    original_label TEXT NOT NULL,
+    normalized_label TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    unit_price_minor INTEGER,
+    line_amount_minor INTEGER,
+    doctor TEXT,
+    UNIQUE(visit_id, source_row),
+    FOREIGN KEY (visit_id) REFERENCES visit(id) ON DELETE CASCADE,
+    FOREIGN KEY (service_id) REFERENCES service(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_service_line_service_visit ON service_line(service_id, visit_id);
+CREATE INDEX IF NOT EXISTS idx_service_line_visit ON service_line(visit_id);
+CREATE INDEX IF NOT EXISTS idx_service_line_label ON service_line(normalized_label);
+
+CREATE TABLE IF NOT EXISTS doctor (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS service_catalog_item (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    original_label TEXT NOT NULL,
+    normalized_label TEXT NOT NULL,
+    mapping_version TEXT NOT NULL,
+    UNIQUE(normalized_label, mapping_version)
+);
+
+CREATE TABLE IF NOT EXISTS patient_segment (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    patient_id INTEGER NOT NULL,
+    segment TEXT NOT NULL,
+    rule_version TEXT NOT NULL,
+    evaluation_epoch_ms INTEGER NOT NULL,
+    reason_codes TEXT NOT NULL,
+    supporting_metrics TEXT NOT NULL,
+    limitation TEXT,
+    FOREIGN KEY (patient_id) REFERENCES patient(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_patient_segment_patient ON patient_segment(patient_id);
+CREATE INDEX IF NOT EXISTS idx_patient_segment_segment ON patient_segment(segment);
+
+CREATE TABLE IF NOT EXISTS campaign_draft (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    strategy_id INTEGER,
+    rule_version TEXT NOT NULL,
+    audience_snapshot_epoch_ms INTEGER NOT NULL,
+    reason_codes TEXT NOT NULL,
+    copy_subject TEXT NOT NULL,
+    copy_message TEXT NOT NULL,
+    approval_state TEXT NOT NULL DEFAULT 'DRAFT',
+    approved_by TEXT,
+    approved_epoch_ms INTEGER,
+    exported_epoch_ms INTEGER,
+    FOREIGN KEY (strategy_id) REFERENCES strategy(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_campaign_draft_state ON campaign_draft(approval_state);
+
+findSuccessfulImport:
+SELECT id FROM import_file
+WHERE sha256 = :sha256
+  AND parser_version = :parser_version
+  AND mapping_version = :mapping_version
+  AND status = 'IMPORTED'
+LIMIT 1;
+
+selectSuccessfulHashes:
+SELECT sha256 FROM import_file WHERE status = 'IMPORTED';
+
+insertImportFile:
+INSERT OR IGNORE INTO import_file (
+    filename, path_at_import, sha256, size_bytes, parser_version, mapping_version,
+    status, discovered_at_epoch_ms, completed_at_epoch_ms, discovered_count,
+    imported_count, rejected_count, warning_count
+) VALUES (
+    :filename, :path_at_import, :sha256, :size_bytes, :parser_version, :mapping_version,
+    'IN_PROGRESS', :discovered_at_epoch_ms, NULL, 1, 0, 0, 0
+);
+
+selectImportFileId:
+SELECT id FROM import_file
+WHERE sha256 = :sha256 AND parser_version = :parser_version AND mapping_version = :mapping_version
+LIMIT 1;
+
+resetImportFileForRetry:
+UPDATE import_file
+SET status = 'IN_PROGRESS',
+    completed_at_epoch_ms = NULL,
+    discovered_count = discovered_count + 1
+WHERE id = :id;
+
+deleteImportIssuesByFile:
+DELETE FROM import_issue WHERE import_file_id = :import_file_id;
+
+completeImportFile:
+UPDATE import_file
+SET status = 'IMPORTED',
+    completed_at_epoch_ms = :completed_at_epoch_ms,
+    imported_count = :imported_count,
+    rejected_count = :rejected_count,
+    warning_count = :warning_count
+WHERE id = :id;
+
+failImportFile:
+UPDATE import_file
+SET status = 'FAILED',
+    completed_at_epoch_ms = :completed_at_epoch_ms,
+    rejected_count = :rejected_count
+WHERE id = :id;
+
+insertImportIssue:
+INSERT INTO import_issue (
+    import_file_id, severity, sheet_row, field_name, reason_code, redacted_value, message
+) VALUES (
+    :import_file_id, :severity, :sheet_row, :field_name, :reason_code, :redacted_value, :message
+);
+
+patientIdByNameKey:
+SELECT patient_id FROM patient_identity
+WHERE normalized_full_name_key = :normalized_full_name_key
+LIMIT 1;
+
+insertPatient:
+INSERT INTO patient (surname, name, patronymic, date_of_birth, gender, phone, phone_visible)
+VALUES (:surname, :name, :patronymic, :date_of_birth, :gender, :phone, 0);
+
+insertPatientIdentity:
+INSERT INTO patient_identity (patient_id, normalized_full_name_key, original_full_name)
+VALUES (:patient_id, :normalized_full_name_key, :original_full_name);
+
+serviceIdByNormalizedName:
+SELECT id FROM service
+WHERE name = :name COLLATE NOCASE
+LIMIT 1;
+
+insertVisit:
+INSERT INTO visit (patient_id, visit_date, visit_time, doctor, amount)
+VALUES (:patient_id, :visit_date, '00:00', :doctor, :amount);
+
+insertLegacyVisitService:
+INSERT INTO visit_service (visit_id, service_id, amount, segment)
+VALUES (:visit_id, :service_id, :amount, NULL);
+
+insertVisitProvenance:
+INSERT INTO visit_provenance (
+    visit_id, import_file_id, visit_reference, sheet_name, sheet_row_reference,
+    parser_version, mapping_version
+) VALUES (
+    :visit_id, :import_file_id, :visit_reference, :sheet_name, :sheet_row_reference,
+    :parser_version, :mapping_version
+);
+
+insertServiceLine:
+INSERT INTO service_line (
+    visit_id, service_id, source_row, original_label, normalized_label, quantity,
+    unit_price_minor, line_amount_minor, doctor
+) VALUES (
+    :visit_id, :service_id, :source_row, :original_label, :normalized_label, :quantity,
+    :unit_price_minor, :line_amount_minor, :doctor
+);
+
+lastInsertedRowId:
+SELECT last_insert_rowid() AS id;
+
+patientCount:
+SELECT COUNT(*) FROM patient_identity;
+
+importedVisitCount:
+SELECT COUNT(*) FROM visit_provenance;
+
+serviceLineCount:
+SELECT COUNT(*) FROM service_line;
+
+clinicPatientMetrics:
+SELECT
+    p.id AS patient_id,
+    COUNT(DISTINCT v.id) AS visit_count,
+    COUNT(DISTINCT CASE WHEN v.amount IS NOT NULL THEN v.id END) AS valid_amount_visit_count,
+    COALESCE(SUM(v.amount), 0.0) AS realized_revenue,
+    CAST(julianday(date('now')) - julianday(MAX(v.visit_date)) AS INTEGER) AS recency_days,
+    strftime('%Y-%m', MIN(v.visit_date)) AS first_visit_month
+FROM patient p
+JOIN visit v ON v.patient_id = p.id
+GROUP BY p.id;
+
+analyticsEvaluationDate:
+SELECT date('now');
+
+clinicRevenueByMonth:
+SELECT
+    strftime('%Y-%m', visit_date) AS month,
+    COALESCE(SUM(amount), 0.0) AS revenue,
+    COUNT(*) AS visit_count,
+    COUNT(CASE WHEN amount IS NOT NULL THEN 1 END) AS valid_amount_visit_count
+FROM visit
+GROUP BY month
+ORDER BY month;
+
+clinicDoctorPerformance:
+SELECT
+    COALESCE(doctor, 'Не указан') AS doctor,
+    COALESCE(SUM(amount), 0.0) AS revenue,
+    COUNT(*) AS visit_count,
+    AVG(amount) AS average_check,
+    COUNT(CASE WHEN amount IS NOT NULL THEN 1 END) AS valid_amount_visit_count
+FROM visit
+GROUP BY doctor
+ORDER BY revenue DESC;
+
+clinicServicePerformance:
+SELECT
+    s.id AS service_id,
+    s.name AS service_name,
+    COALESCE(SUM(sl.line_amount_minor), 0) / 100.0 AS revenue,
+    SUM(sl.quantity) AS quantity,
+    COUNT(DISTINCT sl.visit_id) AS visit_count,
+    1.0 * SUM(sl.line_amount_minor) / NULLIF(SUM(CASE WHEN sl.line_amount_minor IS NOT NULL THEN sl.quantity END), 0) / 100.0 AS average_unit_price,
+    COUNT(sl.line_amount_minor) AS valid_amount_line_count
+FROM service_line sl
+JOIN service s ON s.id = sl.service_id
+GROUP BY s.id
+ORDER BY revenue DESC;
+
+clinicMaxVisitDate:
+SELECT MAX(visit_date) FROM visit;
+
+clinicPatientMetricsInRange:
+SELECT
+    p.id AS patient_id,
+    COUNT(DISTINCT v.id) AS visit_count,
+    COUNT(DISTINCT CASE WHEN v.amount IS NOT NULL THEN v.id END) AS valid_amount_visit_count,
+    COALESCE(SUM(v.amount), 0.0) AS realized_revenue,
+    CAST(julianday(:evaluationDate) - julianday(MAX(v.visit_date)) AS INTEGER) AS recency_days,
+    strftime('%Y-%m', MIN(v.visit_date)) AS first_visit_month
+FROM patient p
+JOIN visit v ON v.patient_id = p.id
+WHERE v.visit_date >= :startDate AND v.visit_date <= :endDate
+GROUP BY p.id;
+
+clinicRevenueByMonthInRange:
+SELECT
+    strftime('%Y-%m', visit_date) AS month,
+    COALESCE(SUM(amount), 0.0) AS revenue,
+    COUNT(*) AS visit_count,
+    COUNT(CASE WHEN amount IS NOT NULL THEN 1 END) AS valid_amount_visit_count
+FROM visit
+WHERE visit_date >= :startDate AND visit_date <= :endDate
+GROUP BY month
+ORDER BY month;
+
+clinicDoctorPerformanceInRange:
+SELECT
+    COALESCE(doctor, 'Не указан') AS doctor,
+    COALESCE(SUM(amount), 0.0) AS revenue,
+    COUNT(*) AS visit_count,
+    AVG(amount) AS average_check,
+    COUNT(CASE WHEN amount IS NOT NULL THEN 1 END) AS valid_amount_visit_count
+FROM visit
+WHERE visit_date >= :startDate AND visit_date <= :endDate
+GROUP BY doctor
+ORDER BY revenue DESC;
+
+clinicServicePerformanceInRange:
+SELECT
+    s.id AS service_id,
+    s.name AS service_name,
+    COALESCE(SUM(sl.line_amount_minor), 0) / 100.0 AS revenue,
+    SUM(sl.quantity) AS quantity,
+    COUNT(DISTINCT sl.visit_id) AS visit_count,
+    1.0 * SUM(sl.line_amount_minor) / NULLIF(SUM(CASE WHEN sl.line_amount_minor IS NOT NULL THEN sl.quantity END), 0) / 100.0 AS average_unit_price,
+    COUNT(sl.line_amount_minor) AS valid_amount_line_count
+FROM service_line sl
+JOIN service s ON s.id = sl.service_id
+JOIN visit v ON v.id = sl.visit_id
+WHERE v.visit_date >= :startDate AND v.visit_date <= :endDate
+GROUP BY s.id
+ORDER BY revenue DESC;
+
+patientServiceEventsForAnalytics:
+SELECT
+    p.id AS patient_id,
+    p.date_of_birth AS date_of_birth,
+    p.phone AS phone,
+    p.phone_visible AS phone_visible,
+    v.id AS visit_id,
+    v.visit_date AS visit_date,
+    v.amount AS visit_amount,
+    sl.normalized_label AS service_label
+FROM patient p
+JOIN visit v ON v.patient_id = p.id
+LEFT JOIN service_line sl ON sl.visit_id = v.id
+WHERE v.visit_date >= :startDate AND v.visit_date <= :endDate
+ORDER BY p.id ASC, v.visit_date ASC, v.id ASC;
+
+allPatientServiceEvents:
+SELECT
+    p.id AS patient_id,
+    p.surname AS surname,
+    p.name AS name,
+    p.patronymic AS patronymic,
+    p.date_of_birth AS date_of_birth,
+    p.gender AS gender,
+    p.phone AS phone,
+    p.phone_visible AS phone_visible,
+    v.id AS visit_id,
+    v.visit_date AS visit_date,
+    v.amount AS visit_amount,
+    sl.normalized_label AS service_label
+FROM patient p
+JOIN visit v ON v.patient_id = p.id
+LEFT JOIN service_line sl ON sl.visit_id = v.id
+ORDER BY p.id ASC, v.visit_date ASC, v.id ASC;
